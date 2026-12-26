@@ -1,7 +1,9 @@
 from datetime import datetime
 
-from quantforge.core.models import Fill, OrderSide
-from quantforge.engine.portfolio import PortfolioTracker
+import pytest
+
+from quantforge.core.models import Fill, Order, OrderSide
+from quantforge.engine.portfolio import InsufficientPosition, PortfolioTracker
 
 
 def _fill(symbol: str, side: OrderSide, qty: float, price: float, fee: float = 0.0) -> Fill:
@@ -55,3 +57,21 @@ def test_total_pnl():
     p = PortfolioTracker(10_000.0)
     p._equity_curve = [10_000.0, 11_500.0]
     assert p.total_pnl() == 1_500.0
+
+
+def test_oversell_never_changes_holdings_or_cash():
+    p = PortfolioTracker(1000)
+    p.apply_fill(_fill("AAPL", OrderSide.BUY, 1, 100))
+    for symbol in ("AAPL", "MSFT"):
+        with pytest.raises(InsufficientPosition):
+            p.apply_fill(_fill(symbol, OrderSide.SELL, 2, 100, fee=1))
+        assert p.cash == 900
+        assert p.positions["AAPL"].qty == 1
+
+
+@pytest.mark.parametrize("qty", [0, -1, float("nan"), float("inf")])
+def test_invalid_quantity_rejected(qty):
+    with pytest.raises(ValueError):
+        _fill("AAPL", OrderSide.SELL, qty, 100)
+    with pytest.raises(ValueError):
+        Order(symbol="AAPL", side=OrderSide.BUY, qty=qty)

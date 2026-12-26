@@ -38,7 +38,7 @@ class Order(BaseModel):
     order_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     symbol: str
     side: OrderSide
-    qty: float
+    qty: float = Field(gt=0, allow_inf_nan=False)
     order_type: OrderType = OrderType.MARKET
     price: float | None = None
     ts: datetime = Field(default_factory=lambda: datetime.now(UTC))
@@ -48,7 +48,7 @@ class Fill(BaseModel):
     order_id: str
     symbol: str
     side: OrderSide
-    qty: float
+    qty: float = Field(gt=0, allow_inf_nan=False)
     fill_price: float
     fee: float
     ts: datetime

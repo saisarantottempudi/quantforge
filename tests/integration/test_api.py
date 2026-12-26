@@ -77,3 +77,25 @@ async def test_portfolio_endpoint(app):
         resp = await client.get(f"/sessions/{sid}/portfolio")
     assert resp.status_code == 200
     assert "equity" in resp.json()
+
+
+def test_rejected_order_stream_and_report(app):
+    from fastapi.testclient import TestClient
+
+    from quantforge.adapters.synthetic import SyntheticAdapter
+    from quantforge.core.models import Order, OrderSide, SessionConfig
+
+    config = SessionConfig(symbols=["X"], start="2024-01-01", end="2024-01-02")
+    session = app.state.session_manager.create(config, SyntheticAdapter(num_bars=1))
+    order = Order(symbol="X", side=OrderSide.SELL, qty=1)
+    session.submit_order(order)
+    with TestClient(app) as client:
+        client.portal.call(session.run)
+        with client.websocket_connect(f"/sessions/{session.session_id}/stream") as ws:
+            events = []
+            while not events or events[-1]["type"] != "SESSION_END":
+                events.append(ws.receive_json())
+        errors = [e["data"] for e in events if e["type"] == "ERROR"]
+        assert errors == client.get(f"/sessions/{session.session_id}/report").json()["rejections"]
+        assert errors[0]["order_id"] == order.order_id
+        assert all(e["type"] != "FILL" for e in events)

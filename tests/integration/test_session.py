@@ -67,3 +67,19 @@ def test_session_manager_get_and_delete():
     assert sm.get(session.session_id) is session
     assert sm.delete(session.session_id) is True
     assert sm.get(session.session_id) is None
+
+
+@pytest.mark.asyncio
+async def test_oversell_is_rejected_without_phantom_fills(config):
+    session = SessionManager().create(config, SyntheticAdapter(num_bars=2))
+    for side, qty in [(OrderSide.SELL, 1), (OrderSide.BUY, 1), (OrderSide.SELL, 2), (OrderSide.SELL, 1)]:
+        session.submit_order(Order(symbol="AAPL", side=side, qty=qty))
+    await session.run()
+    assert session.status.value == "completed"
+    assert len(session.report()["rejections"]) == 2
+    assert session.fill_queue.qsize() == len(session.fills()) == 2
+    assert session.portfolio_snapshot()["positions"] == {}
+    buy, sell = session.fills()
+    assert session.portfolio_snapshot()["cash"] == pytest.approx(
+        config.capital - buy["fill_price"] - buy["fee"] + sell["fill_price"] - sell["fee"]
+    )

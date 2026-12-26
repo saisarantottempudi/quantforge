@@ -1,13 +1,14 @@
 import asyncio
 
-from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Request, WebSocket
+from pydantic import ValidationError
 
 from quantforge.adapters.ccxt_adapter import CCXTAdapter
 from quantforge.adapters.forex_adapter import ForexAdapter
 from quantforge.adapters.synthetic import SyntheticAdapter
 from quantforge.adapters.yfinance_adapter import YFinanceAdapter
 from quantforge.core.events import EventType
-from quantforge.core.models import Order, OrderSide, OrderType, SessionConfig
+from quantforge.core.models import Order, SessionConfig
 
 router = APIRouter()
 
@@ -93,37 +94,32 @@ async def ws_stream(websocket: WebSocket, session_id: str):
     await websocket.accept()
 
     async def drain_queues():
+        streams = (
+            (session.bar_queue, EventType.BAR),
+            (session.fill_queue, EventType.FILL),
+            (session.rejection_queue, EventType.ERROR),
+            (session.portfolio_queue, EventType.PORTFOLIO_TICK),
+        )
         while True:
             done = session.end_event.is_set()
-            for queue, etype in [
-                (session.bar_queue, EventType.BAR),
-                (session.fill_queue, EventType.FILL),
-                (session.portfolio_queue, EventType.PORTFOLIO_TICK),
-            ]:
+            for queue, etype in streams:
                 while not queue.empty():
                     item = queue.get_nowait()
                     payload = item.model_dump(mode="json") if hasattr(item, "model_dump") else item
                     await websocket.send_json({"type": etype, "data": payload})
-            if done and all(
-                q.empty() for q in [session.bar_queue, session.fill_queue, session.portfolio_queue]
-            ):
+            if done and all(queue.empty() for queue, _ in streams):
                 return
             await asyncio.sleep(0.01)
 
     async def receive_orders():
-        try:
-            async for msg in websocket.iter_json():
-                if msg.get("type") == EventType.ORDER:
-                    d = msg["data"]
-                    session.submit_order(Order(
-                        symbol=d["symbol"],
-                        side=OrderSide(d["side"]),
-                        qty=d["qty"],
-                        order_type=OrderType(d.get("order_type", "market")),
-                        price=d.get("price"),
-                    ))
-        except (WebSocketDisconnect, Exception):
-            pass
+        async for msg in websocket.iter_json():
+            if isinstance(msg, dict) and msg.get("type") == EventType.ORDER:
+                try:
+                    order = Order.model_validate(msg.get("data"))
+                except ValidationError:
+                    await websocket.send_json({"type": EventType.ERROR, "data": {"reason": "Invalid order"}})
+                    continue
+                session.submit_order(order)
 
     drain_task = asyncio.create_task(drain_queues())
     recv_task = asyncio.create_task(receive_orders())

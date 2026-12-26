@@ -13,6 +13,10 @@
 3. Send `ORDER` events back — the engine fills at bar close with configurable slippage and fees
 4. Fetch the report (REST GET) — Sharpe ratio, max drawdown, VaR, equity curve
 
+## Long-only orders
+
+Quantities must be finite and positive. A sell is checked at execution against the remaining position after earlier fills. An uncovered sell is rejected in full, leaving cash and holdings unchanged. The session continues. The WebSocket emits an `ERROR` event with the order ID, symbol and reason. Session reports list these orders under `rejections`, separately from completed trades.
+
 ## Quickstart
 
 **Requires Docker.**
@@ -107,7 +111,7 @@ All examples implement SMA(10/20) crossover on AAPL 2023 data.
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
-pytest tests/ -v          # 41 tests
+pytest tests/ -v          # 48 tests
 ruff check quantforge/ tests/
 bandit -r quantforge/ -ll
 ```

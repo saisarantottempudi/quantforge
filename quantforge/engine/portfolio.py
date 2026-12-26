@@ -3,6 +3,10 @@ import math
 from quantforge.core.models import Fill, OrderSide, Position
 
 
+class InsufficientPosition(ValueError):
+    """A long-only portfolio cannot sell more than it holds."""
+
+
 class PortfolioTracker:
     def __init__(self, capital: float):
         self.cash = capital
@@ -26,8 +30,11 @@ class PortfolioTracker:
                     symbol=fill.symbol, qty=fill.qty, avg_cost=fill.fill_price
                 )
         else:
+            holding = self.positions.get(fill.symbol)
+            if holding is None or fill.qty > holding.qty:
+                raise InsufficientPosition(f"Insufficient holdings for {fill.symbol}")
             self.cash += notional - fill.fee
-            pos = self.positions[fill.symbol]
+            pos = holding
             new_qty = pos.qty - fill.qty
             if new_qty <= 0:
                 del self.positions[fill.symbol]

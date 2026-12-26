@@ -5,7 +5,7 @@ from quantforge.adapters.base import DataAdapter
 from quantforge.core.models import Fill, Order, SessionConfig, SessionStatus
 from quantforge.engine.broker import PaperBroker
 from quantforge.engine.emitter import BarEmitter
-from quantforge.engine.portfolio import PortfolioTracker
+from quantforge.engine.portfolio import InsufficientPosition, PortfolioTracker
 
 
 class Session:
@@ -18,6 +18,8 @@ class Session:
         self._portfolio = PortfolioTracker(config.capital)
         self._pending_orders: list[Order] = []
         self._fills: list[Fill] = []
+        self._rejections: list[dict] = []
+        self.rejection_queue: asyncio.Queue = asyncio.Queue()
         self._bar_count = 0
         self.bar_queue: asyncio.Queue = asyncio.Queue()
         self.fill_queue: asyncio.Queue = asyncio.Queue()
@@ -38,8 +40,14 @@ class Session:
                 for order in self._pending_orders:
                     if order.symbol == bar.symbol:
                         fill = self._broker.fill(order, bar)
+                        try:
+                            self._portfolio.apply_fill(fill)
+                        except InsufficientPosition as exc:
+                            rejection = {"order_id": order.order_id, "symbol": order.symbol, "reason": str(exc)}
+                            self._rejections.append(rejection)
+                            await self.rejection_queue.put(rejection)
+                            continue
                         self._fills.append(fill)
-                        self._portfolio.apply_fill(fill)
                         await self.fill_queue.put(fill)
                     else:
                         unfilled.append(order)
@@ -67,6 +75,7 @@ class Session:
             "var_95": self._portfolio.var(0.95),
             "var_99": self._portfolio.var(0.99),
             "total_pnl": self._portfolio.total_pnl(),
+            "rejections": list(self._rejections),
             "trades": [f.model_dump(mode="json") for f in self._fills],
             "equity_curve": self._portfolio._equity_curve,
         }
